@@ -272,6 +272,45 @@ function Expenses() {
 
 const suma = list => list.reduce((t, n) => t + Math.round(n * 100), 0) / 100
 
+// Salariul minim de la 1 ianuarie al anului în care se realizează venitul
+const SALARIU_MINIM = { 2026: 4050, 2027: 4325 }
+
+function taxe(venit, sm, salariat) {
+  const net = Math.max(0, venit)
+  const cas = net >= 24 * sm ? 0.25 * 24 * sm : net >= 12 * sm ? 0.25 * 12 * sm : 0
+  const baza = Math.min(net, 72 * sm)
+  const cass = 0.1 * (salariat ? baza : Math.max(baza, 6 * sm))
+  const impozit = 0.1 * Math.max(0, net - cas - cass)
+  return { cas, cass, impozit, total: cas + cass + impozit }
+}
+
+function Taxe({ an, venit }) {
+  const [salariat, setSalariat] = useState(() => {
+    try { return localStorage.getItem('salariat') === 'da' } catch { return false }
+  })
+  const sm = SALARIU_MINIM[an]
+  if (!sm) return <p><small>Nu am regulile de taxe pentru anul {an}.</small></p>
+  const t = taxe(venit, sm, salariat)
+  const set = v => {
+    setSalariat(v)
+    try { localStorage.setItem('salariat', v ? 'da' : 'nu') } catch {}
+  }
+  return <>
+    <h2>Taxe estimate pe {an}</h2>
+    <label>Ai și salariu, de cel puțin 6 salarii minime pe an?
+      <select value={salariat ? 'da' : 'nu'} onChange={e => set(e.target.value === 'da')}>
+        <option value="nu">Nu</option><option value="da">Da</option>
+      </select></label>
+    <ul>
+      {[['CAS (pensie)', t.cas], ['CASS (sănătate)', t.cass], ['Impozit pe venit', t.impozit], ['Total estimat', t.total]]
+        .map(([nume, v]) => <li key={nume}><span>{nume}</span><b>{money(v, 'RON')}</b></li>)}
+    </ul>
+    <p><small>Estimare orientativă pentru PFA în sistem real, pe venitul net încasat până acum. Nu acoperă norma de venit,
+      pensionarii sau alte excepții. În primul an ori fără încasări, întreabă un contabil dacă datorezi CASS minim.
+      {an === '2027' && ' Regulile pentru 2027 se pot schimba.'}</small></p>
+  </>
+}
+
 function Dashboard({ invoices }) {
   const [an, setAn] = useState(today().slice(0, 4))
   const [expenses, setExpenses] = useState(null)
@@ -301,7 +340,8 @@ function Dashboard({ invoices }) {
     <label>Anul<select value={an} onChange={e => setAn(e.target.value)}>{ani.map(a => <option key={a}>{a}</option>)}</select></label>
     <ul>{rows.map(([nume, v]) => <li key={nume}><span>{nume}</span><b>{money(v, 'RON')}</b></li>)}</ul>
     <h2>Venit net: {money(suma([incasat, -deductibile]), 'RON')}</h2>
-    <p><small>Încasat minus cheltuieli deductibile. Este orientativ și nu include taxele.</small></p>
+    <p><small>Încasat minus cheltuieli deductibile, înainte de taxe.</small></p>
+    <Taxe an={an} venit={suma([incasat, -deductibile])} />
     {valuta > 0 && <p><small>Facturi în valută, neincluse în „Facturat în RON”: {valuta}.</small></p>}
   </>
 }
