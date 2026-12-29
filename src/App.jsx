@@ -78,13 +78,13 @@ function Main() {
   return <>
     <nav>
       <img className="logo" src={logo} alt="Roman Media Network" />
-      {['Panou', 'Facturi', 'Cheltuieli', 'Clienți', 'Datele PFA'].map(t =>
+      {['Panou', 'Facturi', 'Cheltuieli', 'Documente', 'Clienți', 'Datele PFA'].map(t =>
         <button key={t} className={t === tab ? 'on' : ''} onClick={() => { setTab(t); setMsg('') }}>{t}</button>)}
       <button onClick={() => db.auth.signOut()}>Ieși</button>
     </nav>
     <main>
       <p className="msg" role="status">{msg}</p>
-      {tab === 'Cheltuieli' ? <Expenses /> : !ready ? <p>Se încarcă…</p> : tab === 'Panou' ? <Dashboard invoices={invoices} /> : tab === 'Facturi' ? <Invoices {...shared} /> : tab === 'Clienți' ? <Clients {...shared} /> :
+      {tab === 'Cheltuieli' ? <Expenses /> : tab === 'Documente' ? <Documents /> : !ready ? <p>Se încarcă…</p> : tab === 'Panou' ? <Dashboard invoices={invoices} /> : tab === 'Facturi' ? <Invoices {...shared} /> : tab === 'Clienți' ? <Clients {...shared} /> :
         <form onSubmit={e => { e.preventDefault(); save(db.from('profiles').upsert({ data: profile }), 'Date salvate.') }}>
           <h1>Datele PFA</h1><Fields labels={PFA} value={profile} onChange={setProfile} /><button>Salvează</button>
         </form>}
@@ -270,6 +270,70 @@ function Expenses() {
   </>
 }
 
+const TIPURI = ['Acte PFA', 'Contracte', 'Declarații', 'Altele']
+// Stocarea acceptă doar nume simple: fără diacritice și caractere speciale
+const curat = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9.-]+/g, '_')
+
+function Documents() {
+  const [tip, setTip] = useState(TIPURI[0])
+  const [file, setFile] = useState(null)
+  const [list, setList] = useState(null)
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [link, setLink] = useState({})
+  const bucket = db.storage.from('bonuri')
+  const folder = async () => `${(await db.auth.getUser()).data.user.id}/documente`
+
+  async function load() {
+    const { data, error } = await bucket.list(await folder(), { limit: 1000, sortBy: { column: 'name', order: 'desc' } })
+    if (error) return setMsg('Nu am putut încărca documentele: ' + error.message)
+    setList(data.filter(x => x.id))
+  }
+  useEffect(() => { load() }, [])
+
+  async function submit(e) {
+    e.preventDefault()
+    const form = e.target
+    if (file.size > 10485760) return setMsg('Fișierul depășește 10 MB.')
+    setBusy(true); setMsg('')
+    const { error } = await bucket.upload(`${await folder()}/${Date.now()}__${curat(tip)}__${curat(file.name)}`, file)
+    setBusy(false)
+    if (error) return setMsg('Documentul nu s-a încărcat: ' + error.message)
+    form.reset(); setFile(null); setMsg('Document salvat.'); load()
+  }
+
+  async function show(x) {
+    const { data, error } = await bucket.createSignedUrl(`${await folder()}/${x.name}`, 300)
+    if (error) return setMsg('Nu am putut deschide documentul: ' + error.message)
+    setLink({ [x.name]: data.signedUrl })
+  }
+
+  async function remove(x, nume) {
+    if (!window.confirm(`Ștergi documentul ${nume}?`)) return
+    const { error } = await bucket.remove([`${await folder()}/${x.name}`])
+    if (error) return setMsg('Nu s-a șters: ' + error.message)
+    setMsg('Document șters.'); load()
+  }
+
+  return <>
+    <h1>Documente</h1>
+    <p role="status">{msg}</p>
+    <form onSubmit={submit}>
+      <label>Tip<select value={tip} onChange={e => setTip(e.target.value)}>{TIPURI.map(t => <option key={t}>{t}</option>)}</select></label>
+      <label>Fișier (PDF sau poză, maximum 10 MB)<input type="file" required accept="image/*,application/pdf,.doc,.docx" onChange={e => setFile(e.target.files[0] || null)} /></label>
+      <button disabled={busy}>{busy ? 'Se încarcă…' : 'Salvează documentul'}</button>
+    </form>
+    {!list ? <p>Se încarcă…</p> : !list.length ? <p>Nu ai încă documente.</p> : <ul>{list.map(x => {
+      const [timp, categorie, ...rest] = x.name.split('__')
+      const nume = rest.join('__') || x.name
+      return <li key={x.name}>
+        <span>{nume}<br /><small>{categorie?.replace(/_/g, ' ').replace('Declaratii', 'Declarații')}, {new Date(Number(timp)).toLocaleDateString('ro-RO')}</small></span>
+        {link[x.name] ? <a href={link[x.name]} target="_blank" rel="noreferrer">Deschide</a> : <button onClick={() => show(x)}>Arată</button>}
+        <button onClick={() => remove(x, nume)}>Șterge</button></li>
+    })}</ul>}
+  </>
+}
+
 const suma = list => list.reduce((t, n) => t + Math.round(n * 100), 0) / 100
 
 // Salariul minim de la 1 ianuarie al anului în care se realizează venitul
@@ -296,7 +360,7 @@ function Taxe({ an, venit }) {
     try { localStorage.setItem('salariat', v ? 'da' : 'nu') } catch {}
   }
   return <>
-    <h2>Taxe estimate pe {an}</h2>
+    <h3>Taxe estimate pe {an}</h3>
     <label>Ai și salariu, de cel puțin 6 salarii minime pe an?
       <select value={salariat ? 'da' : 'nu'} onChange={e => set(e.target.value === 'da')}>
         <option value="nu">Nu</option><option value="da">Da</option>
