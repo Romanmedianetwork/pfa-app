@@ -85,9 +85,12 @@ function Main() {
     <main>
       <p className="msg" role="status">{msg}</p>
       {tab === 'Cheltuieli' ? <Expenses /> : tab === 'Documente' ? <Documents /> : !ready ? <p>Se încarcă…</p> : tab === 'Panou' ? <Dashboard invoices={invoices} /> : tab === 'Facturi' ? <Invoices {...shared} /> : tab === 'Clienți' ? <Clients {...shared} /> :
-        <form onSubmit={e => { e.preventDefault(); save(db.from('profiles').upsert({ data: profile }), 'Date salvate.') }}>
-          <h1>Datele PFA</h1><Fields labels={PFA} value={profile} onChange={setProfile} /><button>Salvează</button>
-        </form>}
+        <>
+          <form onSubmit={e => { e.preventDefault(); save(db.from('profiles').upsert({ data: profile }), 'Date salvate.') }}>
+            <h1>Datele PFA</h1><Fields labels={PFA} value={profile} onChange={setProfile} /><button>Salvează</button>
+          </form>
+          <Export invoices={invoices} clients={clients} />
+        </>}
     </main>
   </>
 }
@@ -268,6 +271,54 @@ function Expenses() {
       {x.photo && (link[x.id] ? <a href={link[x.id]} target="_blank" rel="noreferrer">Deschide</a> : <button onClick={() => show(x)}>Bon</button>)}
       <button onClick={() => remove(x)}>Șterge</button></li>)}</ul>
   </>
+}
+
+// CSV pentru Excel în română: separator „;”, virgulă zecimală, BOM pentru diacritice
+function celula(v) {
+  let t = typeof v === 'number' ? String(v).replace('.', ',') : String(v ?? '')
+  if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(t)) t = "'" + t
+  return `"${t.replace(/"/g, '""')}"`
+}
+
+function descarca(nume, randuri) {
+  const text = '\ufeff' + randuri.map(r => r.map(celula).join(';')).join('\r\n')
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
+  a.download = `${nume}-${today()}.csv`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+function Export({ invoices, clients }) {
+  const [msg, setMsg] = useState('')
+
+  function facturi() {
+    descarca('facturi', [['Serie', 'Număr', 'Data', 'Scadență', 'Client', 'CUI client', 'Servicii', 'Total', 'Moneda', 'Data încasării', 'Încasat RON'],
+      ...invoices.map(i => [i.series, i.number, i.data.data, i.data.scadenta, i.data.client.nume, i.data.client.cui,
+        i.data.items.map(x => `${x.desc} (${x.cant} x ${x.pret})`).join(', '), total(i.data.items), i.data.moneda, i.data.incasata, i.data.incasatRON])])
+  }
+
+  async function cheltuieli() {
+    setMsg('')
+    const { data, error } = await db.from('expenses').select()
+    if (error) return setMsg('Nu am putut exporta: ' + error.message)
+    descarca('cheltuieli', [['Data', 'Furnizor', 'Suma RON', 'Categorie', 'Deductibilă', 'Are bon atașat'],
+      ...data.sort((a, b) => a.data.data.localeCompare(b.data.data)).map(x =>
+        [x.data.data, x.data.furnizor, x.data.suma, x.data.categorie, x.data.deductibil ? 'da' : 'nu', x.photo ? 'da' : 'nu'])])
+  }
+
+  const clienti = () => descarca('clienti', [Object.values(CLIENT), ...clients.map(c => Object.keys(CLIENT).map(k => c.data[k]))])
+
+  return <form onSubmit={e => e.preventDefault()}>
+    <h1>Export date</h1>
+    <p><small>Fișiere care se deschid în Excel sau Numbers. Nu includ pozele bonurilor și documentele.</small></p>
+    <p className="actiuni">
+      <button type="button" onClick={facturi}>Facturi</button>
+      <button type="button" onClick={cheltuieli}>Cheltuieli</button>
+      <button type="button" onClick={clienti}>Clienți</button>
+    </p>
+    <p role="status">{msg}</p>
+  </form>
 }
 
 const TIPURI = ['Acte PFA', 'Contracte', 'Declarații', 'Altele']
